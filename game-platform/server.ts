@@ -14,7 +14,7 @@ import { Player, GameSession, WSMessage, GameType, GameMode, PlayerType } from '
 
 const dev = process.env.NODE_ENV !== 'production';
 const hostname = 'localhost';
-const port = 3000;
+const port = parseInt(process.env.PORT || '3000', 10);
 
 const app = next({ dev, hostname, port });
 const handle = app.getRequestHandler();
@@ -63,8 +63,40 @@ app.prepare().then(() => {
       });
     } else {
       console.log(`[Server] Ignoring upgrade for unhandled path: ${pathname}`);
+      // Destroy the socket instead of letting it hang open.
+      socket.destroy();
     }
   });
+
+  // Keepalive: ping idle clients so intermediaries (nginx, cloud LBs) do
+  // not silently drop long-lived WebSocket connections.
+  const keepAliveInterval = setInterval(() => {
+    wss.clients.forEach((client) => {
+      if (client.readyState === WebSocket.OPEN) {
+        client.ping();
+      }
+    });
+  }, 30_000);
+
+  // Periodically evict very old sessions so the in-memory session map
+  // cannot grow without bound (endSession was never called before).
+  const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+  const sessionSweepInterval = setInterval(() => {
+    const cutoff = Date.now() - SESSION_TTL_MS;
+    for (const [id, session] of gameManager.getAllSessions()) {
+      const createdAt = session.createdAt instanceof Date
+        ? session.createdAt.getTime()
+        : new Date(session.createdAt as any).getTime();
+      if (createdAt < cutoff) {
+        gameManager.endSession(id);
+        console.log(`[Server] Evicted stale session ${id}`);
+      }
+    }
+  }, 60 * 60 * 1000);
+
+  // Avoid keeping the event loop alive solely for the timers in tests.
+  keepAliveInterval.unref?.();
+  sessionSweepInterval.unref?.();
 
   wss.on('connection', (ws: WebSocket) => {
     console.log('[Server] A client has established a WebSocket connection!');

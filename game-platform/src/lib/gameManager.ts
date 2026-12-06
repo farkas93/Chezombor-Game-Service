@@ -115,6 +115,10 @@ export class GameManager {
     return this.sessions.get(sessionId);
   }
 
+  getAllSessions(): Iterable<GameSession> {
+    return this.sessions.values();
+  }
+
   updateGameState(sessionId: string, state: any) {
     const session = this.sessions.get(sessionId);
     if (session) {
