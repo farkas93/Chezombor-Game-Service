@@ -376,31 +376,42 @@ app.prepare().then(() => {
   }
 
   function handleGameEnd(session: GameSession, result: any) {
-    // MODIFIED: Removed the mode check - save ELO for all chess/go games
-    if (session.gameType === 'chess' || session.gameType === 'go') {
+    // Local hot-seat games involve a synthetic opponent and must not touch
+    // ELO ratings or the players table: registering names like
+    // "player_..._local_opponent" polluted identities (registerPlayer
+    // dedupes by name, so a real player with that name later inherited the
+    // fake id) and hot-seat results skewed real ratings.
+    if (session.mode !== 'local' && (session.gameType === 'chess' || session.gameType === 'go')) {
       const [player1, player2] = session.players;
-      if (!player1 || !player2) return;
+      if (player1 && player2) {
+        const rating1 = db.getEloRating(player1.id, session.gameType);
+        const rating2 = db.getEloRating(player2.id, session.gameType);
 
-      // ADDED: Register player2 if not already in database (for local games)
-      db.registerPlayer(player2.id, player2.name, player2.type);
+        let eloResult: 'a_wins' | 'b_wins' | 'draw';
+        if (result.winner === 'white' || result.winner === 'black') {
+          const player1Color = session.gameType === 'chess' ? 'white' : 'black';
+          eloResult = result.winner === player1Color ? 'a_wins' : 'b_wins';
+        } else {
+          eloResult = 'draw';
+        }
 
-      const rating1 = db.getEloRating(player1.id, session.gameType);
-      const rating2 = db.getEloRating(player2.id, session.gameType);
+        const { newRatingA, newRatingB } = eloSystem.calculateNewRatings(rating1, rating2, eloResult);
 
-      let eloResult: 'a_wins' | 'b_wins' | 'draw';
-      if (result.winner === 'white' || result.winner === 'black') {
-        const player1Color = session.gameType === 'chess' ? 'white' : 'black';
-        eloResult = result.winner === player1Color ? 'a_wins' : 'b_wins';
-      } else {
-        eloResult = 'draw';
+        db.updateEloRating(player1.id, session.gameType, newRatingA, eloResult === 'a_wins' ? 'win' : (eloResult === 'b_wins' ? 'loss' : 'draw'));
+        db.updateEloRating(player2.id, session.gameType, newRatingB, eloResult === 'b_wins' ? 'win' : (eloResult === 'a_wins' ? 'loss' : 'draw'));
+
+        console.log(`[Server] ELO updated - ${player1.name}: ${newRatingA}, ${player2.name}: ${newRatingB}`);
       }
+    }
 
-      const { newRatingA, newRatingB } = eloSystem.calculateNewRatings(rating1, rating2, eloResult);
-
-      db.updateEloRating(player1.id, session.gameType, newRatingA, eloResult === 'a_wins' ? 'win' : (eloResult === 'b_wins' ? 'loss' : 'draw'));
-      db.updateEloRating(player2.id, session.gameType, newRatingB, eloResult === 'b_wins' ? 'win' : (eloResult === 'a_wins' ? 'loss' : 'draw'));
-
-      console.log(`[Server] ELO updated - ${player1.name}: ${newRatingA}, ${player2.name}: ${newRatingB}`);
+    // Persist 2048 high scores (previously addHighScore was never called,
+    // so the 2048 leaderboard was always empty).
+    if (session.gameType === '2048') {
+      const player1 = session.players[0];
+      if (player1 && typeof result?.score === 'number') {
+        db.addHighScore(player1.id, player1.name, player1.type, result.score);
+        console.log(`[Server] 2048 high score saved - ${player1.name}: ${result.score}`);
+      }
     }
 
     // MODIFIED: Send game_end with result payload
