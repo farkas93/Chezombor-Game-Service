@@ -151,6 +151,8 @@ export class GoGame {
         ended: true,
         winner,
         currentTurn: nextTurn,
+        // A pass breaks the immediate recapture constraint.
+        koPoint: null,
         moveHistory: [...state.moveHistory, {
           row: -1,
           col: -1,
@@ -164,6 +166,8 @@ export class GoGame {
       ...state,
       passCount: newPassCount,
       currentTurn: nextTurn,
+      // A pass breaks the immediate recapture constraint.
+      koPoint: null,
       moveHistory: [...state.moveHistory, {
         row: -1,
         col: -1,
@@ -338,13 +342,14 @@ export class GoGame {
   }
 
   private static calculateWinner(state: GoState): 'black' | 'white' | 'draw' {
-    // Calculate territory using simple area counting
+    // Area scoring (Chinese rules): territory already includes every stone
+    // on the board plus empty regions owned by each color. Prisoners
+    // (captures) must NOT be added on top, or scores are double-counted.
     const territory = this.calculateTerritory(state.board);
 
-    // Score = territory + captures + komi (6.5 for white)
     const komi = 6.5;
-    const blackScore = territory.black + state.captures.black;
-    const whiteScore = territory.white + state.captures.white + komi;
+    const blackScore = territory.black;
+    const whiteScore = territory.white + komi;
 
     console.log(`[Go] Final Score - Black: ${blackScore}, White: ${whiteScore}`);
 
