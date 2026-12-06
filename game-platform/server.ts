@@ -94,7 +94,7 @@ app.prepare().then(() => {
               console.log(`[Server] Existing player reconnected: ${player.name} (${player.id})`);
             } else {
               // Create new player
-              const newPlayerId = `player_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+              const newPlayerId = `player_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
               player = {
                 id: newPlayerId,
                 name: playerName,
@@ -103,6 +103,13 @@ app.prepare().then(() => {
               db.registerPlayer(player.id, player.name, player.type);
               playerId = newPlayerId;
               console.log(`[Server] New player registered: ${player.name} (${player.id})`);
+            }
+
+            // If this connection previously registered under a different id,
+            // drop the stale mapping so it cannot leak or shadow the new one.
+            const previousEntry = clients.get(playerId);
+            if (previousEntry && previousEntry.ws !== ws) {
+              console.warn(`[Server] Player ${playerId} already connected on another socket; replacing it.`);
             }
 
             clients.set(playerId, { ws, player });
@@ -115,9 +122,21 @@ app.prepare().then(() => {
           }
 
           case 'create_game': {
-            if (!playerId) return;
+            if (!playerId) {
+              ws.send(JSON.stringify({
+                type: 'error',
+                payload: { message: 'Not registered. Please reload the page.' }
+              }));
+              return;
+            }
             const client = clients.get(playerId);
-            if (!client) return;
+            if (!client) {
+              ws.send(JSON.stringify({
+                type: 'error',
+                payload: { message: 'Session lost. Please reload the page.' }
+              }));
+              return;
+            }
 
             const session = gameManager.createSession(
               message.payload.gameType,
@@ -144,9 +163,21 @@ app.prepare().then(() => {
           }
 
           case 'find_match': {
-            if (!playerId) return;
+            if (!playerId) {
+              ws.send(JSON.stringify({
+                type: 'error',
+                payload: { message: 'Not registered. Please reload the page.' }
+              }));
+              return;
+            }
             const client = clients.get(playerId);
-            if (!client) return;
+            if (!client) {
+              ws.send(JSON.stringify({
+                type: 'error',
+                payload: { message: 'Session lost. Please reload the page.' }
+              }));
+              return;
+            }
 
             const matchedSession = gameManager.findMatch(
               message.payload.gameType,
@@ -257,11 +288,19 @@ app.prepare().then(() => {
 
     ws.on('close', () => {
       if (playerId) {
-        // Remove the player from every matchmaking queue so a disconnected
-        // player can never be "matched" with a ghost opponent later.
-        gameManager.removePlayerFromAllQueues(playerId);
-        clients.delete(playerId);
-        console.log(`[Server] Player ${playerId} disconnected.`);
+        // Only clean up if this socket is still the registered one for the
+        // player. Otherwise a stale connection closing after the player has
+        // reconnected on a fresh socket would delete the live mapping.
+        const entry = clients.get(playerId);
+        if (entry && entry.ws === ws) {
+          clients.delete(playerId);
+          // Remove the player from every matchmaking queue so a disconnected
+          // player can never be "matched" with a ghost opponent later.
+          gameManager.removePlayerFromAllQueues(playerId);
+          console.log(`[Server] Player ${playerId} disconnected.`);
+        } else {
+          console.log(`[Server] Stale connection for ${playerId} closed; live connection kept.`);
+        }
       } else {
         console.log('[Server] Unregistered client disconnected.');
       }
