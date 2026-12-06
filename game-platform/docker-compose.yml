@@ -13,11 +13,11 @@ services:
     volumes:
       # Mount database directory for persistence
       - ./data:/app/data
-      # Optional: Mount source for development hot-reload
-      - ./src:/app/src
-      - ./server.ts:/app/server.ts
+      # NOTE: the image runs the precompiled dist/server.js, so mounting
+      # ./src or ./server.ts has no effect and only invites stale-code
+      # confusion. Rebuild the image after source changes instead.
     environment:
-      - NODE_ENV=development
+      - NODE_ENV=production
       - DATABASE_PATH=/app/data/games.db
     restart: unless-stopped
     networks:
