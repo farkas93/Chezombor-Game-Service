@@ -18,7 +18,11 @@ export default function GamePage() {
   const gameType = params?.gameType as GameType;
   
   const [showBoard, setShowBoard] = useState(false);
-  const { currentSession, waitingForOpponent } = useWebSocketContext(); 
+  const { currentSession, waitingForOpponent, cancelMatch } = useWebSocketContext(); 
+  
+  // A session only belongs to this page if its gameType matches the URL,
+  // otherwise a stale session (e.g. from 2048) would render the wrong board.
+  const sessionMatchesGame = currentSession?.gameType === gameType;
 
   // Debug logging
   useEffect(() => {
@@ -37,11 +41,13 @@ export default function GamePage() {
   }, [gameType, router]);
 
   useEffect(() => {
-    if (currentSession) {
+    if (currentSession && currentSession.gameType === gameType) {
       console.log('[GamePage] Session detected, showing board');
       setShowBoard(true);
+    } else {
+      setShowBoard(false);
     }
-  }, [currentSession]);
+  }, [currentSession, gameType]);
 
   // Show loading while validating
   if (!gameType || !['chess', 'go', '2048'].includes(gameType)) {
@@ -65,13 +71,19 @@ export default function GamePage() {
             <Loader2 className="w-12 h-12 animate-spin text-cyan-500" />
             <h2 className="text-2xl font-bold">Finding opponent...</h2>
             <p className="text-muted-foreground">Please wait while we match you with a player</p>
+            <button
+              onClick={cancelMatch}
+              className="mt-4 px-6 py-2 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 font-medium transition-colors"
+            >
+              Cancel
+            </button>
           </CardContent>
         </Card>
       </div>
     );
   }
 
-  if (showBoard && currentSession) {
+  if (showBoard && currentSession && sessionMatchesGame) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-cyan-500 via-blue-500 to-purple-500 p-4">
         {gameType === 'chess' && <ChessBoard session={currentSession} />}

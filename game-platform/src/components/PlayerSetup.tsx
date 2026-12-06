@@ -10,13 +10,15 @@ import { User, Bot, Trophy } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 
 interface PlayerSetupProps {
-  onReady: () => void;
+  // Kept for API compatibility; the home page derives readiness from the
+  // 'registered' message in context instead.
+  onReady?: () => void;
 }
 
 export function PlayerSetup({ onReady }: PlayerSetupProps) {
   const [name, setName] = useState('');
   const [type, setType] = useState<'human' | 'ai'>('human');
-  const { registerPlayer, player, isConnected } = useWebSocketContext(); 
+  const { registerPlayer, isConnected } = useWebSocketContext(); 
   const router = useRouter();
 
   const handleStart = () => {
@@ -25,18 +27,11 @@ export function PlayerSetup({ onReady }: PlayerSetupProps) {
       return;
     }
 
+    // The 'registered' response updates the player in context; the home
+    // page reacts to it. (The old setInterval polled a stale closure
+    // variable that was always null and could never fire.)
     registerPlayer(name, type);
-    
-    // Wait for registration confirmation
-    const checkInterval = setInterval(() => {
-      if (player) {
-        clearInterval(checkInterval);
-        onReady();
-      }
-    }, 100);
-
-    // Timeout after 5 seconds
-    setTimeout(() => clearInterval(checkInterval), 5000);
+    onReady?.();
   };
 
   return (
