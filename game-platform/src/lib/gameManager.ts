@@ -54,7 +54,32 @@ export class GameManager {
     if (!this.waitingPlayers.has(gameType)) {
       this.waitingPlayers.set(gameType, []);
     }
-    this.waitingPlayers.get(gameType)!.push(player);
+    const queue = this.waitingPlayers.get(gameType)!;
+    // Deduplicate: a player must never occupy two slots in the queue
+    // (e.g. from double-clicking "Find Match"), which could otherwise
+    // produce a session with the same player on both sides.
+    if (queue.some(p => p.id === player.id)) {
+      return;
+    }
+    queue.push(player);
+  }
+
+  removeFromWaitingList(gameType: GameType, playerId: string) {
+    const queue = this.waitingPlayers.get(gameType);
+    if (!queue) return;
+    const index = queue.findIndex(p => p.id === playerId);
+    if (index !== -1) {
+      queue.splice(index, 1);
+    }
+  }
+
+  removePlayerFromAllQueues(playerId: string) {
+    for (const queue of this.waitingPlayers.values()) {
+      const index = queue.findIndex(p => p.id === playerId);
+      if (index !== -1) {
+        queue.splice(index, 1);
+      }
+    }
   }
 
   findMatch(gameType: GameType, player: Player): GameSession | null {
@@ -64,7 +89,23 @@ export class GameManager {
       return null;
     }
 
-    const opponent = waiting.shift()!;
+    // Never match a player against themselves; drop any stale self-entry.
+    let opponent: Player | undefined;
+    while (waiting.length > 0) {
+      const candidate = waiting.shift()!;
+      if (candidate.id !== player.id) {
+        opponent = candidate;
+        break;
+      }
+    }
+
+    if (!opponent) {
+      // Queue contained only this player: keep them waiting instead of
+      // creating a degenerate self-match session.
+      this.addToWaitingList(gameType, player);
+      return null;
+    }
+
     const session = this.createSession(gameType, 'pvp', opponent);
     session.players.push(player);
     return session;

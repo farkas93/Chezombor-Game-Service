@@ -74,6 +74,6 @@ export interface HighScore {
 }
 
 export interface WSMessage {
-  type: 'register' | 'create_game' | 'join_game' | 'move' | 'game_update' | 'game_end' | 'find_match' | 'registered' | 'game_created' | 'game_start' | 'waiting_for_opponent';
+  type: 'register' | 'create_game' | 'join_game' | 'move' | 'game_update' | 'game_end' | 'find_match' | 'cancel_match' | 'registered' | 'game_created' | 'game_start' | 'waiting_for_opponent' | 'match_cancelled';
   payload: any;
 }

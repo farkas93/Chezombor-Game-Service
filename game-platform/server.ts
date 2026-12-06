@@ -169,7 +169,19 @@ app.prepare().then(() => {
             break;
           }
 
-          // In server.ts, update the move case:
+          case 'cancel_match': {
+            if (!playerId) {
+              ws.send(JSON.stringify({
+                type: 'error',
+                payload: { message: 'Not registered' }
+              }));
+              return;
+            }
+            gameManager.removePlayerFromAllQueues(playerId);
+            ws.send(JSON.stringify({ type: 'match_cancelled' }));
+            console.log(`[Server] ${playerId} cancelled matchmaking.`);
+            break;
+          }
 
           case 'move': {
             const session = gameManager.getSession(message.payload.sessionId);
@@ -245,6 +257,9 @@ app.prepare().then(() => {
 
     ws.on('close', () => {
       if (playerId) {
+        // Remove the player from every matchmaking queue so a disconnected
+        // player can never be "matched" with a ghost opponent later.
+        gameManager.removePlayerFromAllQueues(playerId);
         clients.delete(playerId);
         console.log(`[Server] Player ${playerId} disconnected.`);
       } else {
