@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useWebSocketContext } from '@/providers/WebSocketProvider';
 import { GameSession } from '@/types';
+import { GoGame } from '@/lib/games/go';
 import { useRouter } from 'next/navigation';
 
 interface GoBoardProps {
@@ -73,16 +74,15 @@ export function GoBoard({ session }: GoBoardProps) {
   }, [moveHistory.length]);
 
   const checkForLegalMoves = (): boolean => {
-    if (!board) return false;
+    if (!activeSession?.state || activeSession.state.ended) return false;
 
-    for (let row = 0; row < 19; row++) {
-      for (let col = 0; col < 19; col++) {
-        if (board[row][col] === null) {
-          return true;
-        }
-      }
+    // Use the real engine check (suicide/ko aware) instead of merely
+    // testing whether any empty intersection exists.
+    try {
+      return GoGame.hasLegalMoves(activeSession.state);
+    } catch {
+      return true;
     }
-    return false;
   };
 
   const handleViewRankings = () => {
@@ -175,9 +175,10 @@ export function GoBoard({ session }: GoBoardProps) {
     if (move.pass) {
       return 'Pass';
     }
-    const col = String.fromCharCode(65 + move.col); // A-S
+    // Go coordinates skip the letter "I": A-H then J-T.
+    const colLetter = String.fromCharCode(65 + move.col + (move.col >= 8 ? 1 : 0));
     const row = 19 - move.row; // 1-19 (inverted)
-    return `${col}${row}`;
+    return `${colLetter}${row}`;
   };
 
   // ADDED: Get player name for move
