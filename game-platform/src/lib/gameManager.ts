@@ -114,8 +114,8 @@ export class GameManager {
     return this.sessions.get(sessionId);
   }
 
-  getAllSessions(): Iterable<GameSession> {
-    return this.sessions.values();
+  getAllSessions(): Map<string, GameSession> {
+    return this.sessions;
   }
 
   updateGameState(sessionId: string, state: any) {

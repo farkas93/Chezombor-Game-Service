@@ -86,7 +86,7 @@ app.prepare().then(() => {
     for (const [id, session] of gameManager.getAllSessions()) {
       const createdAt = session.createdAt instanceof Date
         ? session.createdAt.getTime()
-        : new Date(session.createdAt as any).getTime();
+        : new Date(session.createdAt).getTime();
       if (createdAt < cutoff) {
         gameManager.endSession(id);
         console.log(`[Server] Evicted stale session ${id}`);
