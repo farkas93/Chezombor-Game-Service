@@ -11,6 +11,27 @@ export function useWebSocket() {
   
   // ADDED: Use ref to track if listeners are set up
   const listenersSetup = useRef(false);
+  // Track the latest player and connection state for the re-register effect
+  const playerRef = useRef<Player | null>(null);
+  const wasConnectedRef = useRef(false);
+
+  useEffect(() => {
+    playerRef.current = player;
+  }, [player]);
+
+  // Re-register automatically after a reconnect. The server binds a player
+  // to each WebSocket connection, so without this the client looks
+  // "registered" in the UI while the server silently ignores its messages.
+  useEffect(() => {
+    if (isConnected && !wasConnectedRef.current && playerRef.current) {
+      console.log('[WS] Reconnected - re-registering player with server');
+      websocketClient.sendMessage({
+        type: 'register',
+        payload: { name: playerRef.current.name, type: playerRef.current.type },
+      });
+    }
+    wasConnectedRef.current = isConnected;
+  }, [isConnected]);
 
   useEffect(() => {
     // ADDED: Prevent duplicate listener setup
@@ -43,6 +64,10 @@ export function useWebSocket() {
       setWaitingForOpponent(true);
     });
 
+    const unsubscribeMatchCancelled = websocketClient.onMessage('match_cancelled', () => {
+      setWaitingForOpponent(false);
+    });
+
     const unsubscribeGameEnd = websocketClient.onMessage('game_end', (payload) => {
       setCurrentSession((prev) => {
         if (!prev) return null;
@@ -61,6 +86,7 @@ export function useWebSocket() {
       unsubscribeGameStart();
       unsubscribeGameUpdate();
       unsubscribeWaiting();
+      unsubscribeMatchCancelled();
       unsubscribeGameEnd();
     };
   }, []); // CHANGED: Empty dependency array
@@ -86,6 +112,14 @@ export function useWebSocket() {
     });
   }, []);
 
+  const cancelMatch = useCallback(() => {
+    websocketClient.sendMessage({
+      type: 'cancel_match',
+      payload: {},
+    });
+    setWaitingForOpponent(false);
+  }, []);
+
   const makeMove = useCallback((sessionId: string, move: any) => {
     websocketClient.sendMessage({
       type: 'move',
@@ -101,6 +135,7 @@ export function useWebSocket() {
     registerPlayer,
     createGame,
     findMatch,
+    cancelMatch,
     makeMove,
   };
 }

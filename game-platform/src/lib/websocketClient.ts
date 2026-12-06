@@ -1,12 +1,17 @@
 // src/lib/websocketClient.ts
 import { WSMessage } from "@/types";
 
+const OUTBOX_LIMIT = 50;
+
 class WebSocketClient {
     private ws: WebSocket | null = null;
     private messageListeners: Map<string, Set<(payload: any) => void>> = new Map();
     private connectionStatusListeners: Set<(isConnected: boolean) => void> = new Set();
     private isConnected = false;
     private reconnectTimeout: NodeJS.Timeout | null = null;
+    // Messages sent while the socket is not open are queued instead of
+    // being silently dropped, then flushed on (re)connect.
+    private outbox: WSMessage[] = [];
 
     constructor() {
         if (typeof window !== 'undefined') {
@@ -35,6 +40,7 @@ class WebSocketClient {
             console.log('[WSClient] Connected.');
             this.isConnected = true;
             this.connectionStatusListeners.forEach(listener => listener(true));
+            this.flushOutbox();
         };
 
         this.ws.onmessage = (event) => {
@@ -65,8 +71,22 @@ class WebSocketClient {
         if (this.ws?.readyState === WebSocket.OPEN) {
             this.ws.send(JSON.stringify(message));
         } else {
-            console.error('[WSClient] Not connected. Cannot send message.');
+            console.warn('[WSClient] Not connected. Queuing message:', message.type);
+            this.outbox.push(message);
+            if (this.outbox.length > OUTBOX_LIMIT) {
+                this.outbox.shift();
+            }
         }
+    }
+
+    private flushOutbox() {
+        const pending = this.outbox;
+        this.outbox = [];
+        pending.forEach(message => {
+            if (this.ws?.readyState === WebSocket.OPEN) {
+                this.ws.send(JSON.stringify(message));
+            }
+        });
     }
 
     public onMessage(type: string, handler: (payload: any) => void): () => void {
