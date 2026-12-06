@@ -41,7 +41,9 @@ ingress:
   annotations:
     nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
     # cert-manager.io/cluster-issuer: "letsencrypt-prod"
-    nginx.ingress.kubernetes.io/websocket-services: "game-platform"
+    # ingress-nginx upgrades WebSockets by default; the old hardcoded
+    # websocket-services annotation pointed at a service name that may not
+    # match the rendered fullname and was removed.
     nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
   hosts:
@@ -62,9 +64,14 @@ resources:
     cpu: 100m
     memory: 256Mi
 
+# Game sessions and the matchmaking queue live in each process's memory and
+# the SQLite database is a single file, so the app must run as exactly one
+# replica. Multiple replicas split WebSocket connections across pods and
+# players can never be matched. Re-enable only after moving sessions and
+# matchmaking to a shared store (e.g. Redis) with session affinity.
 autoscaling:
-  enabled: true
-  minReplicas: 2
+  enabled: false
+  minReplicas: 1
   maxReplicas: 10
   targetCPUUtilizationPercentage: 80
   targetMemoryUtilizationPercentage: 80
