@@ -215,6 +215,14 @@ app.prepare().then(() => {
           }
 
           case 'move': {
+            if (!playerId) {
+              ws.send(JSON.stringify({
+                type: 'error',
+                payload: { message: 'Not registered' }
+              }));
+              return;
+            }
+
             const session = gameManager.getSession(message.payload.sessionId);
             if (!session) {
               console.warn(`[Server] Session not found: ${message.payload.sessionId}`);
@@ -229,6 +237,36 @@ app.prepare().then(() => {
                 payload: { message: 'Game has already ended' }
               }));
               return;
+            }
+
+            // Validate that the sender is actually a participant of this game.
+            const isParticipant = session.players.some(p => p.id === playerId);
+            if (!isParticipant) {
+              console.warn(`[Server] ${playerId} is not a participant of game ${session.id}`);
+              ws.send(JSON.stringify({
+                type: 'error',
+                payload: { message: 'You are not a player in this game' }
+              }));
+              return;
+            }
+
+            // Validate turn ownership. Without this, any client could play
+            // for the opponent: the engine always applies a move as the
+            // current turn color, so two players clicking within the network
+            // latency window would effectively move both sides.
+            if (session.mode !== 'local' && session.gameType !== '2048') {
+              const colorOfPlayer0 = session.gameType === 'chess' ? 'white' : 'black';
+              const colorOfPlayer1 = session.gameType === 'chess' ? 'black' : 'white';
+              const senderColor = session.players[0]?.id === playerId ? colorOfPlayer0 : colorOfPlayer1;
+              const currentTurn = session.state.currentTurn;
+              if (currentTurn && senderColor !== currentTurn) {
+                console.warn(`[Server] ${playerId} tried to move out of turn in game ${session.id}`);
+                ws.send(JSON.stringify({
+                  type: 'error',
+                  payload: { message: 'Not your turn' }
+                }));
+                return;
+              }
             }
 
             let newState;
