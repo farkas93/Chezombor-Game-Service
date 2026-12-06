@@ -10,6 +10,10 @@ export class GameDatabase {
   }
 
   private initTables() {
+    // WAL reduces lock contention and corruption risk if more than one
+    // process ever opens the same database file.
+    this.db.pragma('journal_mode = WAL');
+
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS players (
         id TEXT PRIMARY KEY,
@@ -67,7 +71,7 @@ export class GameDatabase {
   getEloRating(playerId: string, gameType: 'chess' | 'go'): number {
     const stmt = this.db.prepare('SELECT rating FROM elo_ratings WHERE player_id = ? AND game_type = ?');
     const result = stmt.get(playerId, gameType) as { rating: number } | undefined;
-    return result?.rating || 1200;
+    return result?.rating ?? 1200;
   }
 
   updateEloRating(
