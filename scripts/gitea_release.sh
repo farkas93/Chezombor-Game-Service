@@ -6,8 +6,10 @@ set -euo pipefail
 # ./game-platform), pushes versioned + latest tags to the container registry
 # (Gitea by default), and tags the release on the git remote.
 # Git stays on GitHub; only images are published to the registry.
-# Optional env vars (from .env or shell): GITEA_REGISTRY (default gitea.chezombor.com),
-# GITEA_OWNER (required), DOCKER_PASSWORD.
+# Optional env vars (from .env or shell): DOCKER_REGISTRY (default
+# gitea.chezombor.com), DOCKER_USERNAME (required), DOCKER_PASSWORD.
+# These match the variables docker-compose.yml interpolates, so the built
+# image tags and the pushed names always agree.
 # If DOCKER_PASSWORD is not set, the script assumes you already ran `docker login`.
 # Usage: ./gitea_release.sh [--overwrite]
 
@@ -55,12 +57,13 @@ else
   log "No .env file found; using environment from shell."
 fi
 
-: "${GITEA_REGISTRY:=gitea.chezombor.com}"
-export GITEA_REGISTRY
+: "${DOCKER_REGISTRY:=gitea.chezombor.com}"
+export DOCKER_REGISTRY
 
-if [[ -z "${GITEA_OWNER:-}" ]]; then
-  error "Required environment variable GITEA_OWNER is not set (.env or shell)"
+if [[ -z "${DOCKER_USERNAME:-}" ]]; then
+  error "Required environment variable DOCKER_USERNAME is not set (.env or shell)"
 fi
+export DOCKER_USERNAME
 
 # Read version from game-platform/package.json
 log "Reading version from game-platform/package.json..."
@@ -100,16 +103,16 @@ if git rev-parse -q --verify "refs/tags/${VERSION_TAG}" >/dev/null; then
 fi
 
 if [[ -n "${DOCKER_PASSWORD:-}" ]]; then
-  log "Logging into ${GITEA_REGISTRY} with DOCKER_PASSWORD..."
-  echo "$DOCKER_PASSWORD" | docker login "$GITEA_REGISTRY" -u "$GITEA_OWNER" --password-stdin
+  log "Logging into ${DOCKER_REGISTRY} with DOCKER_PASSWORD..."
+  echo "$DOCKER_PASSWORD" | docker login "$DOCKER_REGISTRY" -u "$DOCKER_USERNAME" --password-stdin
 else
-  log "No DOCKER_PASSWORD provided; assuming existing docker login for $GITEA_REGISTRY"
+  log "No DOCKER_PASSWORD provided; assuming existing docker login for $DOCKER_REGISTRY"
 fi
 
-export VERSION_TAG GITEA_OWNER
+export VERSION_TAG
 
-IMAGE_VERSION="${GITEA_REGISTRY}/${GITEA_OWNER}/game-platform:${VERSION_TAG}"
-IMAGE_LATEST="${GITEA_REGISTRY}/${GITEA_OWNER}/game-platform:latest"
+IMAGE_VERSION="${DOCKER_REGISTRY}/${DOCKER_USERNAME}/game-platform:${VERSION_TAG}"
+IMAGE_LATEST="${DOCKER_REGISTRY}/${DOCKER_USERNAME}/game-platform:latest"
 
 # Build Docker image (compose build tags produce the versioned and latest names)
 log "Building Docker image..."

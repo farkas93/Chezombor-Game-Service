@@ -23,7 +23,8 @@ error() {
 OVERWRITE=false
 if [[ "${1:-}" == "--overwrite" ]]; then
   OVERWRITE=true
-  log "Overwrite mode enabled: will delete existing helm git tag and overwrite the OCI chart if it exists"
+  log "Overwrite mode enabled: will delete and recreate the existing helm git tag"
+  log "NOTE: whether the registry accepts a re-push of the same chart version depends on the registry"
 fi
 
 log "Validating environment..."
@@ -111,11 +112,9 @@ else
 fi
 
 log "Checking whether chart version already exists in OCI..."
-CHART_EXISTS=false
 if helm show chart "$OCI_REPO_BASE/$CHART_NAME" --version "$CHART_VERSION" >/dev/null 2>&1; then
-  CHART_EXISTS=true
   if [[ "$OVERWRITE" != "true" ]]; then
-    error "Chart $CHART_NAME version $CHART_VERSION already exists at $OCI_REPO_BASE. Use --overwrite to replace it."
+    error "Chart $CHART_NAME version $CHART_VERSION already exists at $OCI_REPO_BASE. Use --overwrite to re-push (the registry may still reject a duplicate version)."
   fi
 fi
 
@@ -129,11 +128,9 @@ log "Packaging Helm chart..."
 helm package "$CHART_DIR" --version "$CHART_VERSION" --app-version "$APP_VERSION" --destination "$ARTIFACT_DIR"
 
 log "Pushing Helm chart..."
-if [[ "$CHART_EXISTS" == "true" ]]; then
-  helm push --overwrite "$ARTIFACT_DIR/${CHART_NAME}-${CHART_VERSION}.tgz" "$OCI_REPO_BASE"
-else
-  helm push "$ARTIFACT_DIR/${CHART_NAME}-${CHART_VERSION}.tgz" "$OCI_REPO_BASE"
-fi
+# `helm push` has no --overwrite flag; duplicate versions are rejected (or
+# overwritten) by the registry itself, so a plain push is the only option.
+helm push "$ARTIFACT_DIR/${CHART_NAME}-${CHART_VERSION}.tgz" "$OCI_REPO_BASE"
 
 log "Creating and pushing helm git tag..."
 git -C "$REPO_ROOT" tag -a "$HELM_TAG" -m "Helm release $CHART_VERSION"
