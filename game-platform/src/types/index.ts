@@ -1,6 +1,6 @@
 // src/types/index.ts
 
-export type GameType = 'chess' | 'go' | '2048';
+export type GameType = 'chess' | 'go' | '2048' | 'catan';
 export type PlayerType = 'human' | 'ai';
 export type GameMode = 'pvp' | 'pvai' | 'local';
 
