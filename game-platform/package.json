@@ -9,6 +9,7 @@
     "start": "node dist/server.js",
     "start:dev": "npm run dev",
     "lint": "next lint",
+    "test": "vitest run",
     "docker:dev": "docker-compose up",
     "docker:build": "docker-compose build"
   },
@@ -45,6 +46,7 @@
     "eslint-config-next": "16.0.1",
     "tailwindcss": "^4",
     "ts-node": "^10.9.2",
-    "tsconfig-paths": "^4.2.0"
+    "tsconfig-paths": "^4.2.0",
+    "vitest": "^3.2.4"
   }
 }
