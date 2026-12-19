@@ -7,7 +7,7 @@ import {
   produce,
 } from '@/lib/games/catan/engine';
 import { getBoardGeometry } from '@/lib/games/catan/board';
-import { completeSetup, handOf } from './helpers';
+import { completeSetup, handOf, giveResources, clearHand, clearAllHands, vertexAdjacentToHex } from './helpers';
 import { CatanState, CatanResource, CatanResources } from '@/types';
 import { CATAN_RESOURCES, TERRAIN_RESOURCE } from '@/lib/games/catan/rules';
 
@@ -17,27 +17,6 @@ function inActionPhase(seed = 42): CatanState {
 
 function clone(state: CatanState): CatanState {
   return structuredClone(state);
-}
-
-function giveResources(state: CatanState, seat: number, resources: Partial<CatanResources>): void {
-  for (const [resource, n] of Object.entries(resources) as [CatanResource, number][]) {
-    state.players[seat].resources[resource] += n;
-    state.supply[resource] -= n;
-  }
-}
-
-function clearHand(state: CatanState, seat: number): void {
-  const player = state.players[seat];
-  for (const resource of CATAN_RESOURCES) {
-    state.supply[resource] += player.resources[resource];
-    player.resources[resource] = 0;
-  }
-}
-
-function clearAllHands(state: CatanState): void {
-  for (const player of state.players) {
-    clearHand(state, player.seat);
-  }
 }
 
 // Removes every building adjacent to a hex carrying `token`, so production
@@ -63,20 +42,6 @@ function firstTokenHex(state: CatanState): number {
   );
   expect(hexIndex).toBeGreaterThanOrEqual(0);
   return hexIndex;
-}
-
-// Finds an unoccupied vertex adjacent to a hex.
-function vertexAdjacentToHex(state: CatanState, hexIndex: number): string | null {
-  const geo = getBoardGeometry();
-  const occupied = new Set<string>();
-  for (const p of state.players) {
-    p.settlements.forEach((v) => occupied.add(v));
-    p.cities.forEach((v) => occupied.add(v));
-  }
-  for (const [vertex, hexes] of geo.vertexHexes) {
-    if (hexes.includes(hexIndex) && !occupied.has(vertex)) return vertex;
-  }
-  return null;
 }
 
 function totalStock(state: CatanState, resource: CatanResource): number {

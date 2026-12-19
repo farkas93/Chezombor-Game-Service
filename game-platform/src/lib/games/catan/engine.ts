@@ -21,6 +21,17 @@ import {
   MAX_PLAYERS,
   CATAN_RESOURCES,
   SEVEN_DISCARD_THRESHOLD,
+  BUILD_COSTS,
+  PIECE_LIMITS,
+  VP,
+  WINNING_VP,
+  LONGEST_ROAD_MIN,
+  LARGEST_ARMY_MIN,
+  BANK_TRADE_RATIO,
+  GENERIC_PORT_RATIO,
+  SPECIAL_PORT_RATIO,
+  canAfford,
+  payCost,
   handSize,
 } from './rules';
 
@@ -466,29 +477,487 @@ function applyEndTurn(state: CatanState): ActionResult {
   return { ok: true, state };
 }
 
+// ===== Builds, dev cards and trades =====
+
+// Builds, dev-card plays and bank trades all require a clean action phase:
+// no pending 7 resolution first.
+function requireActionPhase(state: CatanState): string | null {
+  if (state.phase !== 'action') return 'Not in action phase';
+  if (state.pendingDiscard !== null || state.pendingRobberMove) {
+    return 'Resolve pending actions first';
+  }
+  return null;
+}
+
+function requireDevCardPlay(state: CatanState): string | null {
+  const gate = requireActionPhase(state);
+  if (gate) return gate;
+  if (state.devCardPlayedThisTurn) return 'Already played a dev card this turn';
+  return null;
+}
+
+export function isRoadPlacementLegal(
+  state: CatanState,
+  seat: number,
+  edge: string,
+  extraEdges: string[] = [],
+): boolean {
+  const geo = getBoardGeometry();
+  if (!geo.edgeVertices.has(edge)) return false;
+  if (edgesWithRoads(state).has(edge)) return false;
+  if (extraEdges.includes(edge)) return false;
+  const player = state.players[seat];
+  const ownRoads = new Set(player.roads);
+  extraEdges.forEach((e) => ownRoads.add(e));
+  const [a, b] = geo.edgeVertices.get(edge)!;
+  const touches = (v: string) =>
+    player.settlements.includes(v) ||
+    player.cities.includes(v) ||
+    (geo.vertexEdges.get(v) ?? []).some((e) => e !== edge && ownRoads.has(e));
+  return touches(a) || touches(b);
+}
+
+function applyBuildRoad(
+  state: CatanState,
+  action: Extract<CatanAction, { type: 'build_road' }>,
+): ActionResult {
+  const gate = requireActionPhase(state);
+  if (gate) return { ok: false, state, error: gate };
+  const player = state.players[state.currentPlayer];
+  if (player.roads.length >= PIECE_LIMITS.roads) {
+    return { ok: false, state, error: 'Road limit reached' };
+  }
+  if (!isRoadPlacementLegal(state, player.seat, action.edge)) {
+    return { ok: false, state, error: 'Illegal road placement (unknown edge or no connection)' };
+  }
+  if (!canAfford(player.resources, BUILD_COSTS.road)) {
+    return { ok: false, state, error: 'Not enough resources for a road' };
+  }
+  player.resources = payCost(player.resources, BUILD_COSTS.road);
+  player.roads.push(action.edge);
+  addEvent(state, 'build_road', player.seat, `Seat ${player.seat} builds a road`);
+  return { ok: true, state };
+}
+
+function applyBuildSettlement(
+  state: CatanState,
+  action: Extract<CatanAction, { type: 'build_settlement' }>,
+): ActionResult {
+  const gate = requireActionPhase(state);
+  if (gate) return { ok: false, state, error: gate };
+  const player = state.players[state.currentPlayer];
+  if (player.settlements.length >= PIECE_LIMITS.settlements) {
+    return { ok: false, state, error: 'Settlement limit reached' };
+  }
+  if (!isVertexFreeForSettlement(state, action.vertex)) {
+    return { ok: false, state, error: 'Illegal settlement placement (occupied or distance rule)' };
+  }
+  const geo = getBoardGeometry();
+  const connected = (geo.vertexEdges.get(action.vertex) ?? []).some((e) =>
+    player.roads.includes(e),
+  );
+  if (!connected) {
+    return { ok: false, state, error: 'Settlement must connect to your road network' };
+  }
+  if (!canAfford(player.resources, BUILD_COSTS.settlement)) {
+    return { ok: false, state, error: 'Not enough resources for a settlement' };
+  }
+  player.resources = payCost(player.resources, BUILD_COSTS.settlement);
+  player.settlements.push(action.vertex);
+  addEvent(state, 'build_settlement', player.seat, `Seat ${player.seat} builds a settlement`);
+  return { ok: true, state };
+}
+
+function applyBuildCity(
+  state: CatanState,
+  action: Extract<CatanAction, { type: 'build_city' }>,
+): ActionResult {
+  const gate = requireActionPhase(state);
+  if (gate) return { ok: false, state, error: gate };
+  const player = state.players[state.currentPlayer];
+  if (!player.settlements.includes(action.vertex)) {
+    return { ok: false, state, error: 'No settlement at that vertex to upgrade' };
+  }
+  if (player.cities.length >= PIECE_LIMITS.cities) {
+    return { ok: false, state, error: 'City limit reached' };
+  }
+  if (!canAfford(player.resources, BUILD_COSTS.city)) {
+    return { ok: false, state, error: 'Not enough resources for a city' };
+  }
+  player.resources = payCost(player.resources, BUILD_COSTS.city);
+  player.settlements = player.settlements.filter((v) => v !== action.vertex);
+  player.cities.push(action.vertex);
+  addEvent(state, 'build_city', player.seat, `Seat ${player.seat} upgrades to a city`);
+  return { ok: true, state };
+}
+
+function takeDevCard(player: CatanPlayerState, card: CatanDevCard, state: CatanState) {
+  const idx = player.devCards.indexOf(card);
+  player.devCards.splice(idx, 1);
+  state.deckDiscard.push(card);
+}
+
+function applyBuyDevCard(state: CatanState): ActionResult {
+  const gate = requireActionPhase(state);
+  if (gate) return { ok: false, state, error: gate };
+  const player = state.players[state.currentPlayer];
+  if (state.boughtDevCardThisTurn) {
+    return { ok: false, state, error: 'Already bought a dev card this turn' };
+  }
+  if (!canAfford(player.resources, BUILD_COSTS.devCard)) {
+    return { ok: false, state, error: 'Not enough resources for a dev card' };
+  }
+  if (state.deck.length === 0) {
+    if (state.deckDiscard.length === 0) {
+      return { ok: false, state, error: 'Dev card deck is empty' };
+    }
+    const [reshuffled, rng] = rngShuffle(state.rng, state.deckDiscard);
+    state.deck = reshuffled;
+    state.deckDiscard = [];
+    state.rng = rng;
+  }
+  const card = state.deck.shift()!;
+  player.devCards.push(card);
+  player.resources = payCost(player.resources, BUILD_COSTS.devCard);
+  state.boughtDevCardThisTurn = true;
+  addEvent(state, 'buy_dev_card', player.seat, `Seat ${player.seat} buys a dev card`);
+  return { ok: true, state };
+}
+
+function applyPlayKnight(state: CatanState): ActionResult {
+  const gate = requireDevCardPlay(state);
+  if (gate) return { ok: false, state, error: gate };
+  const player = state.players[state.currentPlayer];
+  if (!player.devCards.includes('knight')) {
+    return { ok: false, state, error: 'No knight in hand' };
+  }
+  takeDevCard(player, 'knight', state);
+  player.knightsPlayed += 1;
+  state.devCardPlayedThisTurn = true;
+  state.pendingRobberMove = true;
+  addEvent(state, 'play_knight', player.seat, `Seat ${player.seat} plays a knight`);
+  return { ok: true, state };
+}
+
+function applyPlayMonopoly(
+  state: CatanState,
+  action: Extract<CatanAction, { type: 'play_monopoly' }>,
+): ActionResult {
+  const gate = requireDevCardPlay(state);
+  if (gate) return { ok: false, state, error: gate };
+  const player = state.players[state.currentPlayer];
+  if (!player.devCards.includes('monopoly')) {
+    return { ok: false, state, error: 'No monopoly in hand' };
+  }
+  takeDevCard(player, 'monopoly', state);
+  state.devCardPlayedThisTurn = true;
+  let taken = 0;
+  for (const other of state.players) {
+    if (other.seat === player.seat) continue;
+    taken += other.resources[action.resource];
+    other.resources[action.resource] = 0;
+  }
+  player.resources[action.resource] += taken;
+  addEvent(
+    state,
+    'play_monopoly',
+    player.seat,
+    `Seat ${player.seat} plays monopoly on ${action.resource} (takes ${taken})`,
+  );
+  return { ok: true, state };
+}
+
+function applyPlayRoadBuilding(
+  state: CatanState,
+  action: Extract<CatanAction, { type: 'play_road_building' }>,
+): ActionResult {
+  const gate = requireDevCardPlay(state);
+  if (gate) return { ok: false, state, error: gate };
+  const player = state.players[state.currentPlayer];
+  if (!player.devCards.includes('roadBuilding')) {
+    return { ok: false, state, error: 'No road building card in hand' };
+  }
+  const [first, second] = action.edges;
+  if (first === second) {
+    return { ok: false, state, error: 'Roads must be on different edges' };
+  }
+  if (player.roads.length + 2 > PIECE_LIMITS.roads) {
+    return { ok: false, state, error: 'Road limit reached' };
+  }
+  if (!isRoadPlacementLegal(state, player.seat, first)) {
+    return { ok: false, state, error: 'Illegal road placement (unknown edge or no connection)' };
+  }
+  if (!isRoadPlacementLegal(state, player.seat, second, [first])) {
+    return { ok: false, state, error: 'Illegal road placement (unknown edge or no connection)' };
+  }
+  takeDevCard(player, 'roadBuilding', state);
+  state.devCardPlayedThisTurn = true;
+  player.roads.push(first, second);
+  addEvent(state, 'play_road_building', player.seat, `Seat ${player.seat} plays road building`);
+  return { ok: true, state };
+}
+
+function applyPlayYearOfPlenty(
+  state: CatanState,
+  action: Extract<CatanAction, { type: 'play_year_of_plenty' }>,
+): ActionResult {
+  const gate = requireDevCardPlay(state);
+  if (gate) return { ok: false, state, error: gate };
+  const player = state.players[state.currentPlayer];
+  if (!player.devCards.includes('yearOfPlenty')) {
+    return { ok: false, state, error: 'No year of plenty in hand' };
+  }
+  const [first, second] = action.choices;
+  if (!CATAN_RESOURCES.includes(first) || !CATAN_RESOURCES.includes(second)) {
+    return { ok: false, state, error: 'Invalid resource choice' };
+  }
+  if (state.supply[first] < 1 || state.supply[second] < 1) {
+    return { ok: false, state, error: 'Supply shortage' };
+  }
+  takeDevCard(player, 'yearOfPlenty', state);
+  state.devCardPlayedThisTurn = true;
+  for (const resource of [first, second]) {
+    state.supply[resource] -= 1;
+    player.resources[resource] += 1;
+  }
+  addEvent(state, 'play_year_of_plenty', player.seat, `Seat ${player.seat} plays year of plenty`);
+  return { ok: true, state };
+}
+
+// Best bank trade rate for a seat given the ports they occupy: 2:1 at a
+// matching resource port, 3:1 at a generic port, 4:1 by default.
+export function tradeRate(state: CatanState, seat: number, resource: CatanResource): number {
+  const player = state.players[seat];
+  let best = BANK_TRADE_RATIO;
+  for (const port of state.ports) {
+    const serves =
+      player.settlements.includes(port.vertices[0]) ||
+      player.cities.includes(port.vertices[0]) ||
+      player.settlements.includes(port.vertices[1]) ||
+      player.cities.includes(port.vertices[1]);
+    if (!serves) continue;
+    if (port.kind === 'generic') {
+      best = Math.min(best, GENERIC_PORT_RATIO);
+    } else if (port.resource === resource) {
+      best = Math.min(best, SPECIAL_PORT_RATIO);
+    }
+  }
+  return best;
+}
+
+function applyTradeBank(
+  state: CatanState,
+  action: Extract<CatanAction, { type: 'trade_bank' }>,
+): ActionResult {
+  const gate = requireActionPhase(state);
+  if (gate) return { ok: false, state, error: gate };
+  const player = state.players[state.currentPlayer];
+  const { give, receive, giveAmount } = action;
+  if (give === receive) {
+    return { ok: false, state, error: 'Choose different resources' };
+  }
+  if (!Number.isInteger(giveAmount) || giveAmount < 1) {
+    return { ok: false, state, error: 'Invalid give amount' };
+  }
+  if (player.resources[give] < giveAmount) {
+    return { ok: false, state, error: `Not enough ${give}` };
+  }
+  const rate = tradeRate(state, player.seat, give);
+  if (giveAmount < rate) {
+    return {
+      ok: false,
+      state,
+      error: `Bank trades ${rate}:1 — need at least ${rate} ${give}`,
+    };
+  }
+  if (state.supply[receive] < 1) {
+    return { ok: false, state, error: `No ${receive} left in the supply` };
+  }
+  player.resources[give] -= giveAmount;
+  state.supply[give] += giveAmount;
+  state.supply[receive] -= 1;
+  player.resources[receive] += 1;
+  addEvent(
+    state,
+    'trade_bank',
+    player.seat,
+    `Seat ${player.seat} trades ${giveAmount} ${give} for 1 ${receive}`,
+  );
+  return { ok: true, state };
+}
+
+// ===== Awards and victory =====
+
+// Longest continuous trail of the given roads (edge-disjoint DFS).
+export function longestRoadLength(roads: string[]): number {
+  const geo = getBoardGeometry();
+  const adjacency = new Map<string, string[]>();
+  for (const edge of roads) {
+    const ends = geo.edgeVertices.get(edge);
+    if (!ends) continue;
+    const [a, b] = ends;
+    if (!adjacency.has(a)) adjacency.set(a, []);
+    if (!adjacency.has(b)) adjacency.set(b, []);
+    adjacency.get(a)!.push(edge);
+    adjacency.get(b)!.push(edge);
+  }
+  const used = new Set<string>();
+  let best = 0;
+  const dfs = (vertex: string, depth: number) => {
+    if (depth > best) best = depth;
+    for (const edge of adjacency.get(vertex) ?? []) {
+      if (used.has(edge)) continue;
+      used.add(edge);
+      const [a, b] = geo.edgeVertices.get(edge)!;
+      dfs(a === vertex ? b : a, depth + 1);
+      used.delete(edge);
+    }
+  };
+  for (const vertex of adjacency.keys()) dfs(vertex, 0);
+  return best;
+}
+
+// Tie rule: the incumbent keeps the award unless a challenger strictly exceeds
+// them (challenger ties go to the incumbent; no incumbent goes to the first
+// qualifying seat).
+function updateAwards(state: CatanState) {
+  const roads = state.players.map((p) => ({ seat: p.seat, length: longestRoadLength(p.roads) }));
+  const qualified = roads.filter((r) => r.length >= LONGEST_ROAD_MIN);
+  if (qualified.length === 0) {
+    if (state.longestRoad.holder !== null) {
+      addEvent(state, 'longest_road_lost', state.longestRoad.holder, 'Longest road lost');
+      state.longestRoad = { holder: null, length: 0 };
+    }
+  } else {
+    const best = Math.max(...qualified.map((r) => r.length));
+    const holderEntry = roads.find((r) => r.seat === state.longestRoad.holder);
+    const keep = holderEntry !== undefined && holderEntry.length === best;
+    if (!keep) {
+      const winner = qualified.find((r) => r.length === best)!;
+      if (winner.seat !== state.longestRoad.holder) {
+        addEvent(state, 'longest_road', winner.seat, `Seat ${winner.seat} takes longest road (${best})`);
+      }
+      state.longestRoad = { holder: winner.seat, length: best };
+    } else {
+      state.longestRoad.length = best;
+    }
+  }
+
+  const armies = state.players.map((p) => ({ seat: p.seat, knights: p.knightsPlayed }));
+  const qualifiedArmy = armies.filter((a) => a.knights >= LARGEST_ARMY_MIN);
+  if (qualifiedArmy.length === 0) {
+    if (state.largestArmy.holder !== null) {
+      state.largestArmy = { holder: null, size: 0 };
+    }
+  } else {
+    const best = Math.max(...qualifiedArmy.map((a) => a.knights));
+    const holderEntry = armies.find((a) => a.seat === state.largestArmy.holder);
+    const keep = holderEntry !== undefined && holderEntry.knights === best;
+    if (!keep) {
+      const winner = qualifiedArmy.find((a) => a.knights === best)!;
+      if (winner.seat !== state.largestArmy.holder) {
+        addEvent(state, 'largest_army', winner.seat, `Seat ${winner.seat} takes largest army (${best} knights)`);
+      }
+      state.largestArmy = { holder: winner.seat, size: best };
+    } else {
+      state.largestArmy.size = best;
+    }
+  }
+}
+
+export function computeVictoryPoints(state: CatanState, seat: number): number {
+  const player = state.players[seat];
+  let vp =
+    player.settlements.length * VP.settlement +
+    player.cities.length * VP.city +
+    player.devCards.filter((c) => c === 'victoryPoint').length * VP.victoryPointCard;
+  if (state.longestRoad.holder === seat) vp += VP.longestRoad;
+  if (state.largestArmy.holder === seat) vp += VP.largestArmy;
+  return vp;
+}
+
+// First seat to WINNING_VP wins; ties go to the lowest seat (MVP).
+function checkVictory(state: CatanState) {
+  if (state.phase !== 'action' || state.ended) return;
+  let winner: number | null = null;
+  let best = WINNING_VP - 1;
+  for (const player of state.players) {
+    const vp = computeVictoryPoints(state, player.seat);
+    if (vp > best) {
+      best = vp;
+      winner = player.seat;
+    }
+  }
+  if (winner !== null) {
+    state.phase = 'ended';
+    state.ended = true;
+    state.winner = winner;
+    addEvent(state, 'victory', winner, `Seat ${winner} wins with ${best} victory points`);
+  }
+}
+
 export function applyAction(state: CatanState, action: CatanAction): ActionResult {
   if (state.phase === 'ended') {
     return { ok: false, state, error: 'Game has ended' };
   }
   const next = structuredClone(state);
+  let result: ActionResult;
   switch (action.type) {
     case 'place_settlement':
-      return applySetupSettlement(next, action);
+      result = applySetupSettlement(next, action);
+      break;
     case 'place_road':
-      return applySetupRoad(next, action);
+      result = applySetupRoad(next, action);
+      break;
     case 'roll':
-      return applyRoll(next);
+      result = applyRoll(next);
+      break;
     case 'discard_resources':
-      return applyDiscard(next, action);
+      result = applyDiscard(next, action);
+      break;
     case 'move_robber':
-      return applyMoveRobber(next, action);
+      result = applyMoveRobber(next, action);
+      break;
     case 'end_turn':
-      return applyEndTurn(next);
+      result = applyEndTurn(next);
+      break;
+    case 'build_road':
+      result = applyBuildRoad(next, action);
+      break;
+    case 'build_settlement':
+      result = applyBuildSettlement(next, action);
+      break;
+    case 'build_city':
+      result = applyBuildCity(next, action);
+      break;
+    case 'buy_dev_card':
+      result = applyBuyDevCard(next);
+      break;
+    case 'play_knight':
+      result = applyPlayKnight(next);
+      break;
+    case 'play_monopoly':
+      result = applyPlayMonopoly(next, action);
+      break;
+    case 'play_road_building':
+      result = applyPlayRoadBuilding(next, action);
+      break;
+    case 'play_year_of_plenty':
+      result = applyPlayYearOfPlenty(next, action);
+      break;
+    case 'trade_bank':
+      result = applyTradeBank(next, action);
+      break;
     default:
       return {
         ok: false,
         state,
-        error: `Action '${action.type}' is not handled yet`,
+        error: 'Unhandled action',
       };
   }
+  if (result.ok) {
+    updateAwards(next);
+    checkVictory(next);
+  }
+  return result;
 }
