@@ -10,6 +10,7 @@ import {
   CatanPlayerState,
   CatanDevCard,
   CatanResource,
+  CatanResources,
 } from '@/types';
 import { generateBoard, getBoardGeometry } from './board';
 import { rngInt, rngShuffle } from './rng';
@@ -31,7 +32,6 @@ import {
   GENERIC_PORT_RATIO,
   SPECIAL_PORT_RATIO,
   canAfford,
-  payCost,
   handSize,
 } from './rules';
 
@@ -496,6 +496,20 @@ function requireDevCardPlay(state: CatanState): string | null {
   return null;
 }
 
+// Paying for a build returns the cards to the bank supply (official rule);
+// they never leave the game.
+function payToBank(
+  state: CatanState,
+  player: CatanPlayerState,
+  cost: Partial<CatanResources>,
+): void {
+  for (const resource of Object.keys(cost) as CatanResource[]) {
+    const n = cost[resource] ?? 0;
+    player.resources[resource] -= n;
+    state.supply[resource] += n;
+  }
+}
+
 export function isRoadPlacementLegal(
   state: CatanState,
   seat: number,
@@ -533,7 +547,7 @@ function applyBuildRoad(
   if (!canAfford(player.resources, BUILD_COSTS.road)) {
     return { ok: false, state, error: 'Not enough resources for a road' };
   }
-  player.resources = payCost(player.resources, BUILD_COSTS.road);
+  payToBank(state, player, BUILD_COSTS.road);
   player.roads.push(action.edge);
   addEvent(state, 'build_road', player.seat, `Seat ${player.seat} builds a road`);
   return { ok: true, state };
@@ -562,7 +576,7 @@ function applyBuildSettlement(
   if (!canAfford(player.resources, BUILD_COSTS.settlement)) {
     return { ok: false, state, error: 'Not enough resources for a settlement' };
   }
-  player.resources = payCost(player.resources, BUILD_COSTS.settlement);
+  payToBank(state, player, BUILD_COSTS.settlement);
   player.settlements.push(action.vertex);
   addEvent(state, 'build_settlement', player.seat, `Seat ${player.seat} builds a settlement`);
   return { ok: true, state };
@@ -584,7 +598,7 @@ function applyBuildCity(
   if (!canAfford(player.resources, BUILD_COSTS.city)) {
     return { ok: false, state, error: 'Not enough resources for a city' };
   }
-  player.resources = payCost(player.resources, BUILD_COSTS.city);
+  payToBank(state, player, BUILD_COSTS.city);
   player.settlements = player.settlements.filter((v) => v !== action.vertex);
   player.cities.push(action.vertex);
   addEvent(state, 'build_city', player.seat, `Seat ${player.seat} upgrades to a city`);
@@ -618,7 +632,7 @@ function applyBuyDevCard(state: CatanState): ActionResult {
   }
   const card = state.deck.shift()!;
   player.devCards.push(card);
-  player.resources = payCost(player.resources, BUILD_COSTS.devCard);
+  payToBank(state, player, BUILD_COSTS.devCard);
   state.boughtDevCardThisTurn = true;
   addEvent(state, 'buy_dev_card', player.seat, `Seat ${player.seat} buys a dev card`);
   return { ok: true, state };
