@@ -5,57 +5,8 @@ import {
   isVertexFreeForSettlement,
 } from '@/lib/games/catan/engine';
 import { getBoardGeometry } from '@/lib/games/catan/board';
+import { pickLegalVertex, pickRoadEdge, completeSetup } from './helpers';
 import { CatanState, CatanAction } from '@/types';
-
-// Greedy helpers: pick the first legal vertex/edge given the current board.
-function pickLegalVertex(state: CatanState): string {
-  const geo = getBoardGeometry();
-  for (const [vertex] of geo.vertexHexes) {
-    if (isVertexFreeForSettlement(state, vertex)) return vertex;
-  }
-  throw new Error('no legal vertex found');
-}
-
-function pickRoadEdge(state: CatanState, vertex: string): string {
-  const geo = getBoardGeometry();
-  const taken = new Set<string>();
-  for (const p of state.players) p.roads.forEach((e) => taken.add(e));
-  for (const edge of geo.vertexEdges.get(vertex) ?? []) {
-    if (!taken.has(edge)) return edge;
-  }
-  throw new Error('no legal edge found');
-}
-
-function completeSetup(state: CatanState): CatanState {
-  let current = state;
-  let guard = 0;
-  while (current.phase === 'setup') {
-    expect(guard++).toBeLessThan(50);
-    const setup = current.setup!;
-    const seat = setup.order[setup.step];
-    let action: CatanAction;
-    if (setup.stepKind === 'settlement') {
-      action = { type: 'place_settlement', vertex: pickLegalVertex(current) };
-    } else {
-      action = { type: 'place_road', edge: pickRoadEdge(current, setup.lastVertex!) };
-    }
-    const result = applyAction(current, action);
-    expect(result.ok, `setup action failed: ${result.error}`).toBe(true);
-    current = result.state;
-    if (setup.stepKind === 'settlement') {
-      // Still the same seat's road step.
-      expect(current.currentPlayer).toBe(seat);
-      expect(current.setup!.stepKind).toBe('road');
-    } else {
-      // Advanced to the next seat (or the game started).
-      expect(
-        current.phase === 'action' ||
-        current.currentPlayer === current.setup!.order[current.setup!.step],
-      ).toBe(true);
-    }
-  }
-  return current;
-}
 
 describe('catan createInitialState', () => {
   it('rejects invalid player counts', () => {
